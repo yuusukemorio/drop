@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>標高チェッカー</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+  background: #f5f4f0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1rem;
+}
+#app { width: 100%; max-width: 480px; }
+.label {
+  font-size: 12px;
+  color: #888780;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 0.5rem;
+}
+.big-num {
+  font-size: 80px;
+  font-weight: 500;
+  line-height: 1;
+  color: #2c2c2a;
+  letter-spacing: -3px;
+}
+.unit {
+  font-size: 28px;
+  font-weight: 400;
+  color: #888780;
+  margin-left: 6px;
+}
+.card {
+  background: #fff;
+  border: 0.5px solid rgba(0,0,0,0.12);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 12px;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+}
+.row + .row { border-top: 0.5px solid rgba(0,0,0,0.07); }
+.meta-key { font-size: 13px; color: #888780; }
+.meta-val { font-size: 14px; font-weight: 500; color: #2c2c2a; }
+.elevation-bar {
+  height: 5px;
+  background: #e8e6e0;
+  border-radius: 3px;
+  margin: 1.25rem 0;
+  overflow: hidden;
+}
+.elevation-fill {
+  height: 100%;
+  background: #1D9E75;
+  border-radius: 3px;
+  width: 0%;
+  transition: width 1.4s cubic-bezier(0.4,0,0.2,1);
+}
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #888780;
+}
+.dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #1D9E75;
+  flex-shrink: 0;
+}
+.dot.loading { background: #EF9F27; animation: pulse 1s infinite; }
+.dot.error   { background: #E24B4A; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.25} }
+.retry-btn {
+  display: none;
+  margin-top: 1rem;
+  font-size: 13px;
+  color: #185FA5;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  text-decoration: underline;
+  font-family: inherit;
+}
+.source-note {
+  margin-top: 1.5rem;
+  font-size: 11px;
+  color: #b4b2a9;
+  text-align: right;
+}
+.source-note a { color: #b4b2a9; }
+@media (prefers-color-scheme: dark) {
+  body { background: #1a1a18; }
+  .big-num { color: #f0ece4; }
+  .card { background: #2c2c2a; border-color: rgba(255,255,255,0.1); }
+  .meta-val { color: #f0ece4; }
+  .elevation-bar { background: #3a3a38; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <p class="label">現在地の標高</p>
+  <div style="display:flex;align-items:baseline;margin-bottom:2rem;">
+    <span class="big-num" id="elev-num">--</span>
+    <span class="unit">m</span>
+  </div>
+
+  <div class="card">
+    <div class="row"><span class="meta-key">緯度</span><span class="meta-val" id="lat">取得中...</span></div>
+    <div class="row"><span class="meta-key">経度</span><span class="meta-val" id="lng">取得中...</span></div>
+    <div class="row"><span class="meta-key">精度</span><span class="meta-val" id="acc">--</span></div>
+    <div class="row"><span class="meta-key">データソース</span><span class="meta-val">国土地理院</span></div>
+  </div>
+
+  <div class="elevation-bar"><div class="elevation-fill" id="elev-fill"></div></div>
+
+  <div class="status-bar">
+    <div class="dot loading" id="dot"></div>
+    <span id="status-text">位置情報を取得しています...</span>
+  </div>
+  <button class="retry-btn" id="retry-btn" onclick="init()">↺ 再取得</button>
+
+  <p class="source-note">標高データ: <a href="https://maps.gsi.go.jp/development/elevation_s.html" target="_blank">国土地理院標高API</a></p>
+</div>
+
+<script>
+function setStatus(msg, state) {
+  document.getElementById('status-text').textContent = msg;
+  var dot = document.getElementById('dot');
+  dot.className = 'dot' + (state === 'ok' ? '' : ' ' + state);
+}
+
+function setElevBar(m) {
+  var pct = Math.min(100, Math.max(2, (m / 3000) * 100));
+  setTimeout(function(){ document.getElementById('elev-fill').style.width = pct + '%'; }, 100);
+}
+
+async function fetchElevation(lat, lng) {
+  var url = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php'
+    + '?lon=' + lng + '&lat=' + lat + '&outtype=JSON';
+  var res = await fetch(url);
+  var data = await res.json();
+  if (data.ElevationInfo && data.ElevationInfo.Elevation !== null) {
+    return { elev: data.ElevationInfo.Elevation, type: data.ElevationInfo.HSrc };
+  }
+  throw new Error('標高データなし');
+}
+
+async function init() {
+  document.getElementById('retry-btn').style.display = 'none';
+  document.getElementById('elev-num').textContent = '--';
+  document.getElementById('elev-fill').style.width = '0%';
+  setStatus('位置情報を取得しています...', 'loading');
+
+  if (!navigator.geolocation) {
+    setStatus('このブラウザでは位置情報を利用できません', 'error');
+    document.getElementById('retry-btn').style.display = 'block';
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(async function(pos) {
+    var lat = pos.coords.latitude;
+    var lng = pos.coords.longitude;
+    var acc = pos.coords.accuracy;
+
+    document.getElementById('lat').textContent = lat.toFixed(5) + '°';
+    document.getElementById('lng').textContent = lng.toFixed(5) + '°';
+    document.getElementById('acc').textContent = '±' + Math.round(acc) + ' m';
+    setStatus('標高データを取得しています...', 'loading');
+
+    try {
+      var result = await fetchElevation(lat, lng);
+      document.getElementById('elev-num').textContent = result.elev.toFixed(1);
+      setElevBar(result.elev);
+      setStatus('取得完了（' + (result.type || 'GSI') + '）', 'ok');
+    } catch(e) {
+      setStatus('標高データを取得できませんでした', 'error');
+      document.getElementById('elev-num').textContent = '--';
+    }
+    document.getElementById('retry-btn').style.display = 'block';
+
+  }, function(err) {
+    var msgs = {
+      1: '位置情報の使用が拒否されました',
+      2: '位置情報を取得できませんでした',
+      3: 'タイムアウトしました'
+    };
+    setStatus(msgs[err.code] || '不明なエラー', 'error');
+    document.getElementById('retry-btn').style.display = 'block';
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+}
+
+init();
+</script>
+</body>
+</html>
